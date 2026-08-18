@@ -108,31 +108,6 @@ func main() {
 			
 		})
 
-	http.HandleFunc("GET /{code}", func(w http.ResponseWriter, r *http.Request){
-		
-			shortCode := r.PathValue("code")
-			if strings.HasPrefix(shortCode, "shorten") ||
-				strings.HasPrefix(shortCode, "update/") ||
-				strings.HasPrefix(shortCode, "delete/") ||
-				strings.HasPrefix(shortCode, "stats/") {
-				http.NotFound(w, r)
-				return
-			}
-
-			mu.Lock()
-			info, ok := urlStore[shortCode]
-			if !ok {
-				mu.Unlock()
-				http.NotFound(w, r)
-				return
-			}
-			info.Clicks++
-			urlStore[shortCode] = info
-			mu.Unlock()
-
-			http.Redirect(w, r, info.OriginalURL, http.StatusFound)
-			
-		})
 
 		
 	
@@ -202,7 +177,7 @@ func main() {
 		json.NewEncoder(w).Encode(resp)
 	})
 
-	http.HandleFunc("PUT /update/{code}", func(w http.ResponseWriter, r *http.Request) {
+	http.HandleFunc("PUT /{code}", func(w http.ResponseWriter, r *http.Request) {
 		
 
 		shortCode := r.PathValue("code")
@@ -247,7 +222,7 @@ func main() {
 	})
 
 	
-	http.HandleFunc("DELETE /delete/{code}", func(w http.ResponseWriter, r *http.Request) {
+	http.HandleFunc("DELETE /{code}", func(w http.ResponseWriter, r *http.Request) {
 		
 
 		shortCode := r.PathValue("code")
@@ -275,6 +250,32 @@ func main() {
 		})
 	})
 
+
+	http.HandleFunc("GET /{code}", func(w http.ResponseWriter, r *http.Request){
+		
+			shortCode := r.PathValue("code")
+			if strings.HasPrefix(shortCode, "shorten") ||
+				strings.HasPrefix(shortCode, "update/") ||
+				strings.HasPrefix(shortCode, "delete/") ||
+				strings.HasPrefix(shortCode, "stats/") {
+				http.NotFound(w, r)
+				return
+			}
+
+			mu.Lock()
+			info, ok := urlStore[shortCode]
+			if !ok {
+				mu.Unlock()
+				http.NotFound(w, r)
+				return
+			}
+			info.Clicks++
+			urlStore[shortCode] = info
+			mu.Unlock()
+
+			http.Redirect(w, r, info.OriginalURL, http.StatusFound)
+			
+		})
 	
 	http.HandleFunc("GET /stats/{code}", func(w http.ResponseWriter, r *http.Request) {
 		
