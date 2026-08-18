@@ -80,8 +80,8 @@ func validateURL(rawURL string) error {
 
 func main() {
 	
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" && r.Method == http.MethodGet {
+	http.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			html := `
 			<!DOCTYPE html>
@@ -94,7 +94,7 @@ func main() {
 					<button type="submit">Сократить</button>
 				</form>
 				<hr>
-				<h3>📊 API Эндпоинты:</h3>
+				<h3>API Эндпоинты:</h3>
 				<ul>
 					<li>POST /shorten — создать ссылку</li>
 					<li>GET /{code} — редирект</li>
@@ -105,12 +105,12 @@ func main() {
 			</body>
 			</html>`
 			fmt.Fprint(w, html)
-			return
-		}
+			
+		})
 
+	http.HandleFunc("GET /{code}", func(w http.ResponseWriter, r *http.Request){
 		
-		if r.URL.Path != "/" && r.Method == http.MethodGet {
-			shortCode := strings.TrimPrefix(r.URL.Path, "/")
+			shortCode := r.PathValue("code")
 			if strings.HasPrefix(shortCode, "shorten") ||
 				strings.HasPrefix(shortCode, "update/") ||
 				strings.HasPrefix(shortCode, "delete/") ||
@@ -131,19 +131,15 @@ func main() {
 			mu.Unlock()
 
 			http.Redirect(w, r, info.OriginalURL, http.StatusFound)
-			return
-		}
+			
+		})
 
-		http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
-	})
+		
+	
 
 
-	http.HandleFunc("/shorten", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
-			return
-		}
-
+	http.HandleFunc("POST /shorten", func(w http.ResponseWriter, r *http.Request) {
+		
 		var longURL string
 		contentType := r.Header.Get("Content-Type")
 
@@ -206,13 +202,10 @@ func main() {
 		json.NewEncoder(w).Encode(resp)
 	})
 
-	http.HandleFunc("/update/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
+	http.HandleFunc("PUT /update/{code}", func(w http.ResponseWriter, r *http.Request) {
+		
 
-		shortCode := strings.TrimPrefix(r.URL.Path, "/update/")
+		shortCode := r.PathValue("code")
 		if shortCode == "" {
 			http.Error(w, "Не указан короткий код", http.StatusBadRequest)
 			return
@@ -254,13 +247,10 @@ func main() {
 	})
 
 	
-	http.HandleFunc("/delete/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
+	http.HandleFunc("DELETE /delete/{code}", func(w http.ResponseWriter, r *http.Request) {
+		
 
-		shortCode := strings.TrimPrefix(r.URL.Path, "/delete/")
+		shortCode := r.PathValue("code")
 		if shortCode == "" {
 			http.Error(w, "Не указан короткий код", http.StatusBadRequest)
 			return
@@ -286,13 +276,10 @@ func main() {
 	})
 
 	
-	http.HandleFunc("/stats/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
-			return
-		}
+	http.HandleFunc("GET /stats/{code}", func(w http.ResponseWriter, r *http.Request) {
+		
 
-		shortCode := strings.TrimPrefix(r.URL.Path, "/stats/")
+		shortCode := r.PathValue("code")
 		if shortCode == "" {
 			http.Error(w, "Не указан короткий код", http.StatusBadRequest)
 			return
