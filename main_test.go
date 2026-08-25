@@ -7,6 +7,13 @@ import (
 	"net/http/httptest"
 	"testing"
 )
+
+func resetStore() {
+    mu.Lock()
+    defer mu.Unlock()
+    urlStore = make(map[string]LinkInfo)
+    urlToCode = make(map[string]string)
+}
 func TestValidateURL(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -52,7 +59,7 @@ func TestValidateURL(t *testing.T) {
 
 
 func TestShortenhandler(t *testing.T){
-	
+	resetStore()
 	mux := SetupRoutes()
 
 	body := `{"url": "https://google.com"}`
