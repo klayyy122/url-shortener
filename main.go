@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
+	_"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -60,7 +60,7 @@ func generateShortCode() string {
 			b[i] = letters[rng.Intn(len(letters))]
 		}
 		code := string(b)
-		// Проверка коллизий (мьютекс уже взят вызывающим кодом)
+		
 		if _, exists := urlStore[code]; !exists {
 			return code
 		}
@@ -78,270 +78,39 @@ func validateURL(rawURL string) error {
 	return nil
 }
 
+
 func main() {
-	
-	http.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			html := `
-			<!DOCTYPE html>
-			<html>
-			<head><meta charset="UTF-8"><title>Сокращатель ссылок</title></head>
-			<body>
-				<h2>🔗 Сократи ссылку</h2>
-				<form action="/shorten" method="POST">
-					<input type="url" name="url" placeholder="Введите длинную ссылку" required>
-					<button type="submit">Сократить</button>
-				</form>
-				<hr>
-				<h3>API Эндпоинты:</h3>
-				<ul>
-					<li>POST /shorten — создать ссылку</li>
-					<li>GET /{code} — редирект</li>
-					<li>PUT /update/{code} — обновить ссылку</li>
-					<li>DELETE /delete/{code} — удалить ссылку</li>
-					<li>GET /stats/{code} — статистика</li>
-				</ul>
-			</body>
-			</html>`
-			fmt.Fprint(w, html)
-			
-		})
+    mux := SetupRoutes()
+    srv := &http.Server{Addr: ":8080", Handler: mux}
 
+    if err := loadData(); err != nil {
+        log.Printf("Ошибка загрузки данных: %v", err)
+    }
 
-		
-	
+    go func() {
+        log.Println("Сервер запущен на http://localhost:8080")
+        if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+            log.Fatalf("Ошибка запуска: %v", err)
+        }
+    }()
 
+    quit := make(chan os.Signal, 1)
+    signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+    <-quit
+    log.Println("Получен сигнал завершения...")
 
-	http.HandleFunc("POST /shorten", func(w http.ResponseWriter, r *http.Request) {
-		
-		var longURL string
-		contentType := r.Header.Get("Content-Type")
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+    if err := srv.Shutdown(ctx); err != nil {
+        log.Printf("Ошибка при shutdown: %v", err)
+    }
 
-		if strings.HasPrefix(contentType, "application/json") {
-			var req ShortenRequest
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				http.Error(w, "Неверный JSON", http.StatusBadRequest)
-				return
-			}
-			longURL = req.URL
-		} else {
-			if err := r.ParseMultipartForm(10 << 20); err != nil {
-				if err := r.ParseForm(); err != nil {
-					http.Error(w, "Ошибка парсинга формы", http.StatusBadRequest)
-					return
-				}
-			}
-			longURL = r.FormValue("url")
-		}
+    if err := saveData(); err != nil {
+        log.Printf("Ошибка сохранения данных: %v", err)
+    }
 
-		if longURL == "" {
-			http.Error(w, "Поле url обязательно", http.StatusBadRequest)
-			return
-		}
-
-		if err := validateURL(longURL); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-
-		mu.Lock()
-		defer mu.Unlock()
-
-		now := time.Now()
-		var shortCode string
-		var createdAt time.Time
-
-		if existingCode, exists := urlToCode[longURL]; exists {
-			shortCode = existingCode
-			createdAt = urlStore[shortCode].CreatedAt
-		} else {
-			shortCode = generateShortCode()
-			createdAt = now
-			info := LinkInfo{
-				OriginalURL: longURL,
-				CreatedAt:   now,
-				UpdatedAt:   now,
-				Clicks:      0,
-			}
-			urlStore[shortCode] = info
-			urlToCode[longURL] = shortCode
-		}
-
-		resp := ShortenResponse{
-			ShortCode: shortCode,
-			CreatedAt: createdAt,
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(resp)
-	})
-
-	http.HandleFunc("PUT /{code}", func(w http.ResponseWriter, r *http.Request) {
-		
-
-		shortCode := r.PathValue("code")
-		if shortCode == "" {
-			http.Error(w, "Не указан короткий код", http.StatusBadRequest)
-			return
-		}
-
-		var req UpdateRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.URL == "" {
-			http.Error(w, "Поле url обязательно", http.StatusBadRequest)
-			return
-		}
-
-		if err := validateURL(req.URL); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-
-		mu.Lock()
-		defer mu.Unlock()
-
-		info, ok := urlStore[shortCode]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-
-		delete(urlToCode, info.OriginalURL)
-
-		info.OriginalURL = req.URL
-		info.UpdatedAt = time.Now()
-		urlStore[shortCode] = info
-		urlToCode[req.URL] = shortCode
-
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"message":    "Ссылка обновлена",
-			"short_code": shortCode,
-			"new_url":    req.URL,
-		})
-	})
-
-	
-	http.HandleFunc("DELETE /{code}", func(w http.ResponseWriter, r *http.Request) {
-		
-
-		shortCode := r.PathValue("code")
-		if shortCode == "" {
-			http.Error(w, "Не указан короткий код", http.StatusBadRequest)
-			return
-		}
-
-		mu.Lock()
-		defer mu.Unlock()
-
-		info, ok := urlStore[shortCode]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-
-		delete(urlToCode, info.OriginalURL)
-		delete(urlStore, shortCode)
-
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{
-			"message":    "Ссылка удалена",
-			"short_code": shortCode,
-		})
-	})
-
-
-	http.HandleFunc("GET /{code}", func(w http.ResponseWriter, r *http.Request){
-		
-			shortCode := r.PathValue("code")
-			if strings.HasPrefix(shortCode, "shorten") ||
-				strings.HasPrefix(shortCode, "update/") ||
-				strings.HasPrefix(shortCode, "delete/") ||
-				strings.HasPrefix(shortCode, "stats/") {
-				http.NotFound(w, r)
-				return
-			}
-
-			mu.Lock()
-			info, ok := urlStore[shortCode]
-			if !ok {
-				mu.Unlock()
-				http.NotFound(w, r)
-				return
-			}
-			info.Clicks++
-			urlStore[shortCode] = info
-			mu.Unlock()
-
-			http.Redirect(w, r, info.OriginalURL, http.StatusFound)
-			
-		})
-	
-	http.HandleFunc("GET /stats/{code}", func(w http.ResponseWriter, r *http.Request) {
-		
-
-		shortCode := r.PathValue("code")
-		if shortCode == "" {
-			http.Error(w, "Не указан короткий код", http.StatusBadRequest)
-			return
-		}
-
-		mu.RLock()
-		info, ok := urlStore[shortCode]
-		mu.RUnlock()
-
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-
-		stats := Stats{
-			ShortCode:   shortCode,
-			OriginalURL: info.OriginalURL,
-			Clicks:      info.Clicks,
-			CreatedAt:   info.CreatedAt,
-			UpdatedAt:   info.UpdatedAt,
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(stats)
-	})
-
-	srv := &http.Server{Addr: ":8080", Handler: nil}
-
-	
-	if err := loadData(); err != nil {
-		log.Printf("Ошибка загрузки данных (будет пустая БД): %v", err)
-	}
-
-	go func() {
-		log.Println("Сервер запущен на http://localhost:8080")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Ошибка запуска: %v", err)
-		}
-	}()
-
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-	log.Println("Получен сигнал завершения...")
-
-	
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("Ошибка при shutdown: %v", err)
-	}
-
-	
-	if err := saveData(); err != nil {
-		log.Printf("Ошибка сохранения данных: %v", err)
-	} else {
-		log.Println("Данные сохранены на диск")
-	}
-
-	log.Println("Сервер остановлен")
+    log.Println("Сервер остановлен")
 }
-
 func saveData() error {
 	mu.RLock()
 	defer mu.RUnlock()
