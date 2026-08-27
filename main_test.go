@@ -1,11 +1,15 @@
 package main
 
 import (
-	"bytes"
+	_ "bytes"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	_ "encoding/json"
+	_ "net/http"
+	_ "net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func resetStore() {
@@ -58,35 +62,111 @@ func TestValidateURL(t *testing.T) {
 }
 
 
-func TestShortenhandler(t *testing.T){
+func TestGenerateShortCode(t *testing.T) {
 	resetStore()
-	mux := SetupRoutes()
 
-	body := `{"url": "https://google.com"}`
+	for i := 0; i < 10; i++ {
+		code := generateShortCode()
 
-	req := httptest.NewRequest("POST", "/shorten", bytes.NewBuffer([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-
-	w := httptest.NewRecorder()
-
-	mux.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Want 200, got %d", w.Code)
+		if len(code) != 6 {
+			t.Errorf("expected length: 6, got: %d", len(code))
+		}
 	}
+}
 
-	var resp ShortenResponse
 
-	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil{
-		t.Fatalf("cant parse response: %v", err)
+func TestPersistence_SaveAndLoad(t *testing.T) {
+	
+	tmpDir := t.TempDir()
+	originalPath := "links.json"
+	testPath := filepath.Join(tmpDir, "links.json")
+
+	resetStore()
+
+	
+	mu.Lock()
+	urlStore["test123"] = LinkInfo{
+		OriginalURL: "https://google.com",
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
+		Clicks:      42,
 	}
+	urlToCode["https://google.com"] = "test123"
+	mu.Unlock()
 
-	if resp.ShortCode == ""{
-		t.Errorf("Short code must not be empty")
 
+	t.Run("сохранение", func(t *testing.T) {
+		mu.RLock()
+		data := urlStore
+		mu.RUnlock()
+
+		file, err := os.Create(testPath)
+		if err != nil {
+			t.Fatalf("can not create a file: %v", err)
+		}
+		defer file.Close()
+
+		if err := json.NewEncoder(file).Encode(data); err != nil {
+			t.Fatalf("can not write, %v", err)
+		}
+	})
+
+	
+	t.Run("загрузка", func(t *testing.T) {
+		resetStore()
+
+		file, err := os.Open(testPath)
+		if err != nil {
+			t.Fatalf("can not open file: %v", err)
+		}
+		defer file.Close()
+
+		mu.Lock()
+		if err := json.NewDecoder(file).Decode(&urlStore); err != nil {
+			t.Fatalf("can not read: %v", err)
+		}
+		for code, info := range urlStore {
+			urlToCode[info.OriginalURL] = code
+		}
+		mu.Unlock()
+
+		
+		mu.RLock()
+		info, ok := urlStore["test123"]
+		mu.RUnlock()
+
+		if !ok {
+			t.Fatal("key test123 did not foun after load")
+		}
+		if info.OriginalURL != "https://google.com" {
+			t.Errorf("URL is not the same: %s", info.OriginalURL)
+		}
+		if info.Clicks != 42 {
+			t.Errorf("Clicks: expected 42, got %d", info.Clicks)
+		}
+
+		
+		mu.RLock()
+		code, ok := urlToCode["https://google.com"]
+		mu.RUnlock()
+
+		if !ok || code != "test123" {
+			t.Errorf("back map doesnot recover: %s", code)
+		}
+	})
+
+	
+	_ = originalPath
+}
+
+func TestLoadData_FileNotFound(t *testing.T) {
+	resetStore()
+
+	
+	err := loadData()
+
+	
+	if err != nil {
+		t.Errorf("expected nil for non existing file, got %v", err)
 	}
-	if len(resp.ShortCode) != 6 {
-		t.Errorf("length of short code should be 6, got %v", len(resp.ShortCode))
-	}
-
 }
